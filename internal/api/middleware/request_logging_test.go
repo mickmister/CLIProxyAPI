@@ -662,6 +662,33 @@ func TestManagementV8RequestsAreNotLogged(t *testing.T) {
 	}
 }
 
+func TestProviderTokenNeverCaptured(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+			dir := t.TempDir()
+			router := gin.New()
+			router.Use(RequestLoggingMiddleware(logging.NewFileRequestLogger(enabled, dir, "", 10)))
+			router.POST("/v1/provider-token", func(c *gin.Context) {
+				if _, wrapped := c.Writer.(*ResponseWriterWrapper); wrapped {
+					t.Error("broker attached response capture")
+				}
+				c.JSON(status, gin.H{"access_token": "provider-secret"})
+			})
+			r := httptest.NewRequest(http.MethodPost, "/v1/provider-token?unexpected=secret", strings.NewReader(`{"connection":"worker"}`))
+			r.Header.Set("Authorization", "Bearer internal-secret")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, r)
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 0 {
+				t.Fatal("broker capture persisted")
+			}
+		}
+	}
+}
+
 type spyRequestLogger struct {
 	lastLogRequestID       string
 	lastStreamingRequestID string

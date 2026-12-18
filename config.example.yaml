@@ -148,6 +148,13 @@ access:
     - "your-api-key-2"
     - "your-api-key-3"
 
+  # Access-only SIWC token export. See docs/provider-token-broker.md.
+  # Disabled by default. Inference keys require a separate explicit grant.
+  token-broker:
+    enabled: false
+    connections: {}
+    grants: []
+
 # Optional credential concurrency and observation contracts.
 
 # credentials:

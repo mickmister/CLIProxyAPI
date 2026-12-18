@@ -62,6 +62,22 @@ func TestGinLogrusRecoveryHandlesRegularPanic(t *testing.T) {
 	}
 }
 
+func TestProviderTokenAccessLogOmitsAllQueryParameters(t *testing.T) {
+	hook := logtest.NewGlobal()
+	defer hook.Reset()
+	router := gin.New()
+	router.Use(GinLogrusLogger())
+	router.POST("/v1/provider-token", func(c *gin.Context) { c.Status(http.StatusUnauthorized) })
+	r := httptest.NewRequest(http.MethodPost, "/v1/provider-token?arbitrary=unrecognized-secret", nil)
+	r.Header.Set("Authorization", "Bearer internal-secret")
+	router.ServeHTTP(httptest.NewRecorder(), r)
+	for _, entry := range hook.AllEntries() {
+		if strings.Contains(entry.Message, "unrecognized-secret") || strings.Contains(entry.Message, "internal-secret") {
+			t.Fatal("credential leaked in access log")
+		}
+	}
+}
+
 func TestIsAIAPIPathIncludesPublicAPIGroups(t *testing.T) {
 	for _, path := range []string{
 		"/v1",

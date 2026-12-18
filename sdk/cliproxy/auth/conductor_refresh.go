@@ -2003,6 +2003,11 @@ func (m *Manager) refreshAuthForRequestAtVersion(ctx context.Context, id, failed
 	if exec == nil {
 		return nil, errors.New("auth or executor not found")
 	}
+	if ready, errBroker := prepareSIWCBrokerRefresh(ctx, auth); errBroker != nil {
+		return nil, errBroker
+	} else if ready {
+		return auth, nil
+	}
 	if strings.EqualFold(strings.TrimSpace(auth.Provider), "codex") {
 		if resolver, okResolver := store.(interface {
 			RefreshJournalFor(*Auth) (codex.RefreshJournal, error)

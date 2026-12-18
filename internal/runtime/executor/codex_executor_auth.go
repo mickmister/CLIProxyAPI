@@ -244,6 +244,9 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 		}
 	}
 
+	if errBinding := cliproxyauth.ValidateSIWCBrokerBinding(ctx, auth); errBinding != nil {
+		return nil, errBinding
+	}
 	var outerRefreshToken string
 	var existingSIWC map[string]any
 	var siwcRefreshToken, siwcClientID, siwcDeviceID string
@@ -298,6 +301,11 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 		}
 	}
 	// Explicit refresh requests must also respect the server's renewal window.
+	if cliproxyauth.IsSIWCBrokerRefresh(ctx) {
+		needOuter = false
+		// Acquisition already established that the selected token needs renewal.
+		needSIWC = hasSIWC && !diskRotatedSIWC
+	}
 	if earliest, okEarliest := auth.SIWCEarliestRefreshTime(); okEarliest && now.Before(earliest) {
 		needSIWC = false
 	}

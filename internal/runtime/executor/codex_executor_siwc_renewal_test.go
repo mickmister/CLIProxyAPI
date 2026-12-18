@@ -14,8 +14,66 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	sdkauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
+
+func TestProviderTokenRealExecutorPreservesOuterAndPersistsSIWC(t *testing.T) {
+	previousTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+	calls := 0
+	http.DefaultTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		if err := req.ParseForm(); err != nil {
+			t.Fatal(err)
+		}
+		if req.Form.Get("refresh_token") != "siwc-refresh" || req.Form.Get("client_id") != "oaiapp_test" {
+			t.Fatal("broker attempted the wrong refresh partition")
+		}
+		calls++
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}`))}, nil
+	})
+	dir := t.TempDir()
+	store := sdkauth.NewFileTokenStore()
+	store.SetBaseDir(dir)
+	m := cliproxyauth.NewManager(store, nil, nil)
+	cfg := &config.Config{AuthDir: dir}
+	m.RegisterExecutor(NewCodexExecutor(cfg))
+	a := &cliproxyauth.Auth{ID: "codex.json", FileName: "codex.json", Provider: "codex", Status: cliproxyauth.StatusActive, Metadata: map[string]any{
+		"type": "codex", "account_id": "account", "use_siwc": true, "access_token": "outer-access", "refresh_token": "outer-refresh", "expired": time.Now().Add(-time.Hour).Format(time.RFC3339),
+		"siwc": map[string]any{"client_id": "oaiapp_test", "access_token": "siwc-access", "refresh_token": "siwc-refresh", "expires_at": time.Now().Add(time.Minute).Format(time.RFC3339)},
+	}}
+	if _, err := m.Register(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	binding := config.ProviderTokenConnection{AuthID: a.ID, ClientID: "oaiapp_test", AccountID: "account"}
+	access, err := m.ExportSIWCAccess(context.Background(), binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if access.AccessToken != "new-access" || calls != 1 {
+		t.Fatalf("unexpected renewal: calls=%d", calls)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "codex.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := ojson.ParseBytes(raw)
+	if saved.Get("siwc.refresh_token").String() != "new-refresh" || saved.Get("refresh_token").String() != "outer-refresh" || saved.Get("access_token").String() != "outer-access" {
+		t.Fatal("wrong persisted token partitions")
+	}
+	restarted := cliproxyauth.NewManager(store, nil, nil)
+	restarted.RegisterExecutor(NewCodexExecutor(cfg))
+	if err := restarted.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	access, err = restarted.ExportSIWCAccess(context.Background(), binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if access.AccessToken != "new-access" || calls != 1 {
+		t.Fatal("restart did not reuse saved SIWC replacement")
+	}
+}
 
 func TestCodexExecutorSIWCRetainsRotatedTokensWhenScopeIsOmitted(t *testing.T) {
 	previousTransport := http.DefaultTransport
